@@ -8,12 +8,15 @@ compile_sdk_version = "36"
 compose-bom = "2025.12.01"
 compose_compilerextension = "1.5.5"
 constraint_layout = "2.2.2"
-core_ktx = "1.19.1"
+core_ktx = "1.15.0"
 detekt = "1.23.8"
 espresso_core = "3.7.0"
 junit = "4.13.2"
 kotlin = "2.4.21"
+kotlinx_coroutines = "1.9.0"
+material = "1.12.0"
 min_sdk_version = "23"
+mlkit_text_recognition = "16.0.1"
 nexus_publish = "2.0.0"
 target_sdk_version = "36"
 
@@ -36,6 +39,9 @@ compose_ui_test_junit4 = { module = "androidx.compose.ui:ui-test-junit4" }
 compose_ui_test_manifest = { module = "androidx.compose.ui:ui-test-manifest" }
 detekt_formatting = { module = "io.gitlab.arturbosch.detekt:detekt-formatting", version.ref = "detekt" }
 espresso_core = { module = "androidx.test.espresso:espresso-core", version.ref = "espresso_core" }
+kotlinx_coroutines_android = { module = "org.jetbrains.kotlinx:kotlinx-coroutines-android", version.ref = "kotlinx_coroutines" }
+material = { module = "com.google.android.material:material", version.ref = "material" }
+mlkit_text_recognition = { module = "com.google.mlkit:text-recognition", version.ref = "mlkit_text_recognition" }
 agp = { module = "com.android.tools.build:gradle", version.ref = "agp" }
 kgp = { module = "org.jetbrains.kotlin:kotlin-gradle-plugin", version.ref = "kotlin" }
 

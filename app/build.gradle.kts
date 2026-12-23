@@ -71,8 +71,10 @@ dependencies {
     implementation(projects.libraryKotlin)
 
     implementation(libs.androidx.appcompat)
-    implementation("androidx.core:core-ktx:1.15.0")
     implementation(libs.androidx.core.ktx)
+    implementation(libs.material)
+    implementation(libs.mlkit.text.recognition)
+    implementation(libs.kotlinx.coroutines.android)
 
     testImplementation(libs.junit)
 
@@ -80,13 +82,4 @@ dependencies {
     androidTestImplementation(libs.androidx.test.ext.junit.ktx)
     androidTestImplementation(libs.androidx.test.rules)
     androidTestImplementation(libs.espresso.core)
-}
-configurations.all {
-    resolutionStrategy {
-        force("androidx.core:core:1.15.0")
-        force("androidx.core:core-ktx:1.15.0")
-        force("androidx.activity:activity:1.9.3")
-        force("androidx.activity:activity-ktx:1.9.3")
-        force("androidx.appcompat:appcompat:1.7.0")
-    }
 }

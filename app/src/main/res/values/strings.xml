@@ -7,4 +7,5 @@
     <string name="notification_title">The Result is: %s</string>
     <string name="please_enter_a_number">Please Enter a Number</string>
     <string name="compose_version">In Compose</string>
+    <string name="accessibility_service_description">Membaca nominal argo dan jarak orderan secara otomatis</string>
 </resources>
