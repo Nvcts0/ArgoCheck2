@@ -4,7 +4,6 @@ import android.content.Context
 import android.content.Intent
 import android.content.SharedPreferences
 import android.graphics.Typeface
-import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.provider.Settings
@@ -17,6 +16,8 @@ import android.widget.TextView
 import android.widget.Toast
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.content.ContextCompat
+import androidx.core.content.edit
+import androidx.core.net.toUri
 
 class MainActivity : AppCompatActivity() {
 
@@ -112,7 +113,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun saveSettings(prefs: SharedPreferences, inputs: FormInputs) {
-        prefs.edit().apply {
+        prefs.edit {
             putFloat(
                 "hargaEnergi",
                 inputs.hargaEnergi.text.toString().toFloatOrNull() ?: ArgoDefaults.HARGA_ENERGI
@@ -142,7 +143,6 @@ class MainActivity : AppCompatActivity() {
                 "minMarginPerKm",
                 inputs.minMarginKm.text.toString().toFloatOrNull() ?: ArgoDefaults.MIN_MARGIN_PER_KM
             )
-            apply()
         }
     }
 
@@ -161,7 +161,7 @@ class MainActivity : AppCompatActivity() {
                     startActivity(
                         Intent(
                             Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
-                            Uri.parse("package:$packageName")
+                            "package:$packageName".toUri()
                         )
                     )
                 } else {

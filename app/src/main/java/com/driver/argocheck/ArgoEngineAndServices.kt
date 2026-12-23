@@ -14,6 +14,7 @@ import android.os.Build
 import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
+import android.provider.Settings
 import android.view.Display
 import android.view.Gravity
 import android.view.View
@@ -23,6 +24,8 @@ import android.view.accessibility.AccessibilityNodeInfo
 import android.widget.LinearLayout
 import android.widget.TextView
 import androidx.core.app.NotificationCompat
+import androidx.core.content.ContextCompat
+import androidx.core.graphics.toColorInt
 import com.google.mlkit.vision.common.InputImage
 import com.google.mlkit.vision.text.TextRecognition
 import com.google.mlkit.vision.text.latin.TextRecognizerOptions
@@ -75,13 +78,24 @@ object ArgoEngine {
     private val kmRegex = Regex("""(\d+(?:[.,]\d+)?)\s?km""", RegexOption.IGNORE_CASE)
     private val minRegex = Regex("""(\d+)\s?(?:mnt|menit|min)""", RegexOption.IGNORE_CASE)
 
+    private fun parseFare(rawText: String): Double? {
+        return fareRegex.findAll(rawText)
+            .mapNotNull { match ->
+                match.groupValues[1]
+                    .replace(Regex("[.,]\\d{2}$"), "")
+                    .replace(".", "")
+                    .replace(",", "")
+                    .toDoubleOrNull()
+            }
+            .firstOrNull { it >= MIN_VALID_FARE }
+    }
+
     fun parseAndEvaluate(context: Context, rawText: String): EvalResult? {
-        val argo = fareRegex.find(rawText)?.groupValues?.get(1)
-            ?.replace(".", "")?.replace(",", "")?.toDoubleOrNull()
+        val argo = parseFare(rawText)
         val kmList = kmRegex.findAll(rawText)
             .mapNotNull { it.groupValues[1].replace(",", ".").toDoubleOrNull() }
             .toList()
-        if (argo == null || argo < MIN_VALID_FARE || kmList.isEmpty()) {
+        if (argo == null || kmList.isEmpty()) {
             return null
         }
 
@@ -227,7 +241,11 @@ class OrderAccessibilityService : AccessibilityService() {
             putExtra("JARAK", res.totalJarak)
             putExtra("MENIT", res.menit)
         }
-        startService(intent)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            ContextCompat.startForegroundService(this, intent)
+        } else {
+            startService(intent)
+        }
     }
 
     override fun onInterrupt() = Unit
@@ -251,26 +269,13 @@ class FloatingOverlayService : Service() {
     private lateinit var tvTitle: TextView
     private lateinit var tvMetrics: TextView
     private lateinit var tvSub: TextView
+    private var isOverlayAdded = false
     private val handler = Handler(Looper.getMainLooper())
     private val hideTask = Runnable { badgeLayout.visibility = View.GONE }
 
     override fun onCreate() {
         super.onCreate()
-        val channelId = "argocheck_channel"
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            val channel = NotificationChannel(
-                channelId,
-                "ArgoCheck",
-                NotificationManager.IMPORTANCE_LOW
-            )
-            getSystemService(NotificationManager::class.java).createNotificationChannel(channel)
-        }
-        val notif = NotificationCompat.Builder(this, channelId)
-            .setContentTitle("ArgoCheck Siaga")
-            .setContentText("Membaca kelayakan order masuk secara otomatis")
-            .setSmallIcon(android.R.drawable.ic_dialog_info)
-            .build()
-        startForeground(1, notif)
+        startForegroundNotification()
 
         wm = getSystemService(WINDOW_SERVICE) as WindowManager
         badgeLayout = LinearLayout(this).apply {
@@ -312,11 +317,34 @@ class FloatingOverlayService : Service() {
             gravity = Gravity.TOP or Gravity.CENTER_HORIZONTAL
             y = OVERLAY_OFFSET_Y
         }
-        wm.addView(badgeLayout, params)
+        if (Settings.canDrawOverlays(this)) {
+            wm.addView(badgeLayout, params)
+            isOverlayAdded = true
+        } else {
+            stopSelf()
+        }
+    }
+
+    private fun startForegroundNotification() {
+        val channelId = "argocheck_channel"
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            val channel = NotificationChannel(
+                channelId,
+                "ArgoCheck",
+                NotificationManager.IMPORTANCE_LOW
+            )
+            getSystemService(NotificationManager::class.java).createNotificationChannel(channel)
+        }
+        val notif = NotificationCompat.Builder(this, channelId)
+            .setContentTitle("ArgoCheck Siaga")
+            .setContentText("Membaca kelayakan order masuk secara otomatis")
+            .setSmallIcon(android.R.drawable.ic_dialog_info)
+            .build()
+        startForeground(1, notif)
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        if (intent?.action == "SHOW_ARGO_BADGE") {
+        if (intent?.action == "SHOW_ARGO_BADGE" && isOverlayAdded) {
             val locale = Locale("id", "ID")
             val fmt = NumberFormat.getInstance(locale).apply { maximumFractionDigits = 0 }
             val status = intent.getStringExtra("STATUS") ?: ""
@@ -328,7 +356,7 @@ class FloatingOverlayService : Service() {
             val jarak = intent.getDoubleExtra("JARAK", 0.0)
             val menit = intent.getIntExtra("MENIT", 0)
 
-            badgeLayout.setBackgroundColor(Color.parseColor(color))
+            badgeLayout.setBackgroundColor(color.toColorInt())
             tvTitle.text = "$status • Bersih Rp${fmt.format(bersih)}"
             tvMetrics.text = "Rp${fmt.format(perKm)}/km  |  Rp${fmt.format(perJam)}/jam"
             val jarakFormatted = String.format(locale, "%.1f", jarak)
@@ -344,7 +372,10 @@ class FloatingOverlayService : Service() {
     override fun onDestroy() {
         super.onDestroy()
         handler.removeCallbacks(hideTask)
-        wm.removeView(badgeLayout)
+        if (isOverlayAdded) {
+            wm.removeView(badgeLayout)
+            isOverlayAdded = false
+        }
     }
 
     override fun onBind(intent: Intent?): IBinder? = null
