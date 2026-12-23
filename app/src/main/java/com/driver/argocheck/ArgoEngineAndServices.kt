@@ -74,7 +74,7 @@ object ArgoEngine {
         val menit: Int
     )
 
-    private val fareRegex = Regex("""Rp\s?([\d.,]+)""", RegexOption.IGNORE_CASE)
+    private val fareRegex = Regex("""Rp\.?\s?([\d.,]+)""", RegexOption.IGNORE_CASE)
     private val kmRegex = Regex("""(\d+(?:[.,]\d+)?)\s?km""", RegexOption.IGNORE_CASE)
     private val minRegex = Regex("""(\d+)\s?(?:mnt|menit|min)""", RegexOption.IGNORE_CASE)
 
@@ -226,6 +226,7 @@ class OrderAccessibilityService : AccessibilityService() {
     private fun collectTexts(node: AccessibilityNodeInfo?, out: MutableList<String>) {
         if (node == null) return
         node.text?.toString()?.takeIf { it.isNotBlank() }?.let { out.add(it) }
+        node.contentDescription?.toString()?.takeIf { it.isNotBlank() }?.let { out.add(it) }
         for (i in 0 until node.childCount) collectTexts(node.getChild(i), out)
     }
 
@@ -253,10 +254,11 @@ class OrderAccessibilityService : AccessibilityService() {
     override fun onDestroy() {
         super.onDestroy()
         scope.cancel()
+        ocrRecognizer.close()
     }
 
     companion object {
-        private const val SCAN_COOLDOWN_MS = 900L
+        private const val SCAN_COOLDOWN_MS = 1200L
     }
 }
 
