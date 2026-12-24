@@ -74,8 +74,18 @@ object ArgoEngine {
         val menit: Int
     )
 
+    data class EvalConfig(
+        val hargaEnergi: Double = ArgoDefaults.HARGA_ENERGI.toDouble(),
+        val efisiensi: Double = ArgoDefaults.EFISIENSI_ENERGI.toDouble(),
+        val targetBulanan: Double = ArgoDefaults.TARGET_BULANAN.toDouble(),
+        val pengeluaranHarian: Double = ArgoDefaults.PENGELUARAN_HARIAN.toDouble(),
+        val hariKerja: Int = ArgoDefaults.HARI_KERJA_BULAN,
+        val jamKerja: Double = ArgoDefaults.JAM_KERJA_HARI.toDouble(),
+        val minMarginKm: Double = ArgoDefaults.MIN_MARGIN_PER_KM.toDouble()
+    )
+
     private val fareRegex = Regex("""Rp\.?\s?([\d.,]+)""", RegexOption.IGNORE_CASE)
-    private val kmRegex = Regex("""(\d+(?:[.,]\d+)?)\s?km""", RegexOption.IGNORE_CASE)
+    private val kmRegex = Regex("""(\d+(?:[.,]\d+)?)\s?km(?!/)""", RegexOption.IGNORE_CASE)
     private val minRegex = Regex("""(\d+)\s?(?:mnt|menit|min)""", RegexOption.IGNORE_CASE)
 
     private fun parseFare(rawText: String): Double? {
@@ -91,6 +101,28 @@ object ArgoEngine {
     }
 
     fun parseAndEvaluate(context: Context, rawText: String): EvalResult? {
+        val prefs = context.getSharedPreferences(ArgoDefaults.PREFS_NAME, Context.MODE_PRIVATE)
+        val config = EvalConfig(
+            hargaEnergi = prefs.getFloat("hargaEnergi", ArgoDefaults.HARGA_ENERGI).toDouble(),
+            efisiensi = prefs.getFloat("efisiensiEnergi", ArgoDefaults.EFISIENSI_ENERGI)
+                .toDouble()
+                .coerceAtLeast(MIN_EFFICIENCY),
+            targetBulanan = prefs.getFloat("targetBulanan", ArgoDefaults.TARGET_BULANAN).toDouble(),
+            pengeluaranHarian = prefs.getFloat(
+                "pengeluaranHarian",
+                ArgoDefaults.PENGELUARAN_HARIAN
+            ).toDouble(),
+            hariKerja = prefs.getInt("hariKerjaBulan", ArgoDefaults.HARI_KERJA_BULAN)
+                .coerceAtLeast(1),
+            jamKerja = prefs.getFloat("jamKerjaHari", ArgoDefaults.JAM_KERJA_HARI)
+                .toDouble()
+                .coerceAtLeast(1.0),
+            minMarginKm = prefs.getFloat("minMarginPerKm", ArgoDefaults.MIN_MARGIN_PER_KM).toDouble()
+        )
+        return evaluate(rawText, config)
+    }
+
+    fun evaluate(rawText: String, config: EvalConfig = EvalConfig()): EvalResult? {
         val argo = parseFare(rawText)
         val kmList = kmRegex.findAll(rawText)
             .mapNotNull { it.groupValues[1].replace(",", ".").toDoubleOrNull() }
@@ -114,31 +146,22 @@ object ArgoEngine {
                 .coerceAtLeast(MIN_ESTIMATED_MINUTES)
         }
 
-        val prefs = context.getSharedPreferences(ArgoDefaults.PREFS_NAME, Context.MODE_PRIVATE)
-        val hargaEnergi = prefs.getFloat("hargaEnergi", ArgoDefaults.HARGA_ENERGI).toDouble()
-        val efisiensi = prefs.getFloat("efisiensiEnergi", ArgoDefaults.EFISIENSI_ENERGI)
-            .toDouble()
-            .coerceAtLeast(MIN_EFFICIENCY)
-        val targetBulanan = prefs.getFloat("targetBulanan", ArgoDefaults.TARGET_BULANAN).toDouble()
-        val pengeluaranHarian = prefs.getFloat("pengeluaranHarian", ArgoDefaults.PENGELUARAN_HARIAN).toDouble()
-        val hariKerja = prefs.getInt("hariKerjaBulan", ArgoDefaults.HARI_KERJA_BULAN).coerceAtLeast(1)
-        val jamKerja = prefs.getFloat("jamKerjaHari", ArgoDefaults.JAM_KERJA_HARI)
-            .toDouble()
-            .coerceAtLeast(1.0)
-        val minMarginKm = prefs.getFloat("minMarginPerKm", ArgoDefaults.MIN_MARGIN_PER_KM).toDouble()
+        val efisiensi = config.efisiensi.coerceAtLeast(MIN_EFFICIENCY)
+        val hariKerja = config.hariKerja.coerceAtLeast(1)
+        val jamKerja = config.jamKerja.coerceAtLeast(1.0)
 
-        val biayaEnergi = totalJarak * (hargaEnergi / efisiensi)
+        val biayaEnergi = totalJarak * (config.hargaEnergi / efisiensi)
         val marginBersih = argo - biayaEnergi
         val marginPerKm = marginBersih / totalJarak
         val upahPerJam = marginBersih / (menit / MINUTES_PER_HOUR).coerceAtLeast(MIN_HOURS_THRESHOLD)
 
-        val totalTargetHarian = (targetBulanan / hariKerja) + pengeluaranHarian
+        val totalTargetHarian = (config.targetBulanan / hariKerja) + config.pengeluaranHarian
         val targetUpahJam = totalTargetHarian / jamKerja
 
         val (status, colorHex) = when {
-            marginPerKm >= minMarginKm && upahPerJam >= targetUpahJam ->
+            marginPerKm >= config.minMarginKm && upahPerJam >= targetUpahJam ->
                 "✅ LAYAK" to "#1B5E20"
-            marginPerKm >= minMarginKm * CONSIDERATION_RATIO ||
+            marginPerKm >= config.minMarginKm * CONSIDERATION_RATIO ||
                 upahPerJam >= targetUpahJam * CONSIDERATION_RATIO ->
                 "⚠️ PERTIMBANGKAN" to "#E65100"
             else -> "❌ BONCOS" to "#B71C1C"
