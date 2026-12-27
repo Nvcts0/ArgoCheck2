@@ -10,6 +10,7 @@ import android.graphics.Bitmap
 import android.graphics.Color
 import android.graphics.PixelFormat
 import android.graphics.Typeface
+import android.graphics.drawable.GradientDrawable
 import android.os.Build
 import android.os.Handler
 import android.os.IBinder
@@ -24,7 +25,6 @@ import android.view.accessibility.AccessibilityNodeInfo
 import android.widget.LinearLayout
 import android.widget.TextView
 import androidx.core.app.NotificationCompat
-import androidx.core.content.ContextCompat
 import androidx.core.graphics.toColorInt
 import com.google.mlkit.vision.common.InputImage
 import com.google.mlkit.vision.text.TextRecognition
@@ -186,6 +186,8 @@ object ArgoEngine {
 class OrderAccessibilityService : AccessibilityService() {
     private val scope = CoroutineScope(Dispatchers.Default + SupervisorJob())
     private val ocrRecognizer = TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS)
+    private val mainHandler = Handler(Looper.getMainLooper())
+    private var badgeOverlay: ArgoBadgeOverlay? = null
     private var lastScan = 0L
 
     private val driverApps = setOf(
@@ -194,6 +196,14 @@ class OrderAccessibilityService : AccessibilityService() {
         "com.taxsee.driver",
         "sinet.startup.inDriver"
     )
+
+    override fun onServiceConnected() {
+        super.onServiceConnected()
+        badgeOverlay = ArgoBadgeOverlay(
+            context = this,
+            windowType = WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY
+        )
+    }
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
         val pkg = event?.packageName?.toString()
@@ -254,21 +264,8 @@ class OrderAccessibilityService : AccessibilityService() {
     }
 
     private fun triggerOverlay(res: ArgoEngine.EvalResult) {
-        val intent = Intent(this, FloatingOverlayService::class.java).apply {
-            action = "SHOW_ARGO_BADGE"
-            putExtra("STATUS", res.status)
-            putExtra("COLOR", res.colorHex)
-            putExtra("BERSIH", res.marginBersih)
-            putExtra("ENERGI", res.biayaEnergi)
-            putExtra("PER_KM", res.marginPerKm)
-            putExtra("PER_JAM", res.upahPerJam)
-            putExtra("JARAK", res.totalJarak)
-            putExtra("MENIT", res.menit)
-        }
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            ContextCompat.startForegroundService(this, intent)
-        } else {
-            startService(intent)
+        mainHandler.post {
+            badgeOverlay?.show(res)
         }
     }
 
@@ -278,6 +275,8 @@ class OrderAccessibilityService : AccessibilityService() {
         super.onDestroy()
         scope.cancel()
         ocrRecognizer.close()
+        badgeOverlay?.destroy()
+        badgeOverlay = null
     }
 
     companion object {
@@ -286,65 +285,146 @@ class OrderAccessibilityService : AccessibilityService() {
 }
 
 // =========================================================================
-// 3. FLOATING WIDGET OVERLAY SERVICE
+// 3. FLOATING WIDGET OVERLAY HELPER & FOREGROUND SERVICE
 // =========================================================================
-class FloatingOverlayService : Service() {
-    private lateinit var wm: WindowManager
-    private lateinit var badgeLayout: LinearLayout
-    private lateinit var tvTitle: TextView
-    private lateinit var tvMetrics: TextView
-    private lateinit var tvSub: TextView
-    private var isOverlayAdded = false
+internal class ArgoBadgeOverlay(
+    context: Context,
+    private val windowType: Int
+) {
+    private val wm = context.getSystemService(Context.WINDOW_SERVICE) as WindowManager
     private val handler = Handler(Looper.getMainLooper())
-    private val hideTask = Runnable { badgeLayout.visibility = View.GONE }
+    private val tvTitle = TextView(context).apply {
+        setTextColor(Color.WHITE)
+        textSize = TITLE_TEXT_SIZE_SP
+        setTypeface(null, Typeface.BOLD)
+    }
+    private val tvMetrics = TextView(context).apply {
+        setTextColor(Color.WHITE)
+        textSize = METRICS_TEXT_SIZE_SP
+    }
+    private val tvSub = TextView(context).apply {
+        setTextColor(Color.LTGRAY)
+        textSize = SUB_TEXT_SIZE_SP
+    }
+    private val badgeLayout = LinearLayout(context).apply {
+        orientation = LinearLayout.VERTICAL
+        setPadding(BADGE_PAD_H, BADGE_PAD_V, BADGE_PAD_H, BADGE_PAD_V)
+        elevation = BADGE_ELEVATION
+        visibility = View.GONE
+        setOnClickListener { hide() }
+        addView(tvTitle)
+        addView(tvMetrics)
+        addView(tvSub)
+    }
+    private val layoutParams = WindowManager.LayoutParams(
+        WindowManager.LayoutParams.WRAP_CONTENT,
+        WindowManager.LayoutParams.WRAP_CONTENT,
+        windowType,
+        WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+            WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
+        PixelFormat.TRANSLUCENT
+    ).apply {
+        gravity = Gravity.TOP or Gravity.CENTER_HORIZONTAL
+        y = OVERLAY_OFFSET_Y
+    }
+    private var isAdded = false
+    private val hideTask = Runnable { hide() }
+
+    fun attach(): Boolean {
+        if (!isAdded) {
+            wm.addView(badgeLayout, layoutParams)
+            isAdded = true
+        }
+        return isAdded
+    }
+
+    fun show(res: ArgoEngine.EvalResult) {
+        showFormatted(
+            status = res.status,
+            colorHex = res.colorHex,
+            bersih = res.marginBersih,
+            energi = res.biayaEnergi,
+            perKm = res.marginPerKm,
+            perJam = res.upahPerJam,
+            jarak = res.totalJarak,
+            menit = res.menit
+        )
+    }
+
+    @Suppress("LongParameterList")
+    fun showFormatted(
+        status: String,
+        colorHex: String,
+        bersih: Double,
+        energi: Double,
+        perKm: Double,
+        perJam: Double,
+        jarak: Double,
+        menit: Int
+    ) {
+        if (isAdded) {
+            wm.removeViewImmediate(badgeLayout)
+            isAdded = false
+        }
+        attach()
+
+        val locale = Locale("id", "ID")
+        val fmt = NumberFormat.getInstance(locale).apply { maximumFractionDigits = 0 }
+        badgeLayout.background = GradientDrawable().apply {
+            setColor(colorHex.toColorInt())
+            setStroke(BADGE_STROKE_PX, Color.WHITE)
+            cornerRadius = BADGE_CORNER_RADIUS
+        }
+        tvTitle.text = "$status • Bersih Rp${fmt.format(bersih)}"
+        tvMetrics.text = "Rp${fmt.format(perKm)}/km  |  Rp${fmt.format(perJam)}/jam"
+        val jarakFormatted = String.format(locale, "%.1f", jarak)
+        tvSub.text = "Jarak $jarakFormatted km (~$menit mnt) • Energi Rp${fmt.format(energi)}"
+
+        badgeLayout.visibility = View.VISIBLE
+        handler.removeCallbacks(hideTask)
+        handler.postDelayed(hideTask, BADGE_AUTO_HIDE_MS)
+    }
+
+    fun hide() {
+        badgeLayout.visibility = View.GONE
+    }
+
+    fun destroy() {
+        handler.removeCallbacks(hideTask)
+        if (isAdded) {
+            wm.removeViewImmediate(badgeLayout)
+            isAdded = false
+        }
+    }
+
+    companion object {
+        private const val BADGE_PAD_H = 36
+        private const val BADGE_PAD_V = 24
+        private const val BADGE_ELEVATION = 24f
+        private const val BADGE_STROKE_PX = 3
+        private const val BADGE_CORNER_RADIUS = 24f
+        private const val TITLE_TEXT_SIZE_SP = 15f
+        private const val METRICS_TEXT_SIZE_SP = 13f
+        private const val SUB_TEXT_SIZE_SP = 11f
+        private const val OVERLAY_OFFSET_Y = 120
+        private const val BADGE_AUTO_HIDE_MS = 10_000L
+    }
+}
+
+class FloatingOverlayService : Service() {
+    private var badgeOverlay: ArgoBadgeOverlay? = null
 
     override fun onCreate() {
         super.onCreate()
         startForegroundNotification()
-
-        wm = getSystemService(WINDOW_SERVICE) as WindowManager
-        badgeLayout = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(BADGE_PAD_H, BADGE_PAD_V, BADGE_PAD_H, BADGE_PAD_V)
-            visibility = View.GONE
-            setOnClickListener { visibility = View.GONE }
-        }
-        tvTitle = TextView(this).apply {
-            setTextColor(Color.WHITE)
-            textSize = TITLE_TEXT_SIZE_SP
-            setTypeface(null, Typeface.BOLD)
-        }
-        tvMetrics = TextView(this).apply {
-            setTextColor(Color.WHITE)
-            textSize = METRICS_TEXT_SIZE_SP
-        }
-        tvSub = TextView(this).apply {
-            setTextColor(Color.LTGRAY)
-            textSize = SUB_TEXT_SIZE_SP
-        }
-
-        badgeLayout.addView(tvTitle)
-        badgeLayout.addView(tvMetrics)
-        badgeLayout.addView(tvSub)
 
         val overlayType = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
         } else {
             WindowManager.LayoutParams.TYPE_PHONE
         }
-        val params = WindowManager.LayoutParams(
-            WindowManager.LayoutParams.WRAP_CONTENT,
-            WindowManager.LayoutParams.WRAP_CONTENT,
-            overlayType,
-            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE,
-            PixelFormat.TRANSLUCENT
-        ).apply {
-            gravity = Gravity.TOP or Gravity.CENTER_HORIZONTAL
-            y = OVERLAY_OFFSET_Y
-        }
         if (Settings.canDrawOverlays(this)) {
-            wm.addView(badgeLayout, params)
-            isOverlayAdded = true
+            badgeOverlay = ArgoBadgeOverlay(this, overlayType).apply { attach() }
         } else {
             stopSelf()
         }
@@ -369,49 +449,26 @@ class FloatingOverlayService : Service() {
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        if (intent?.action == "SHOW_ARGO_BADGE" && isOverlayAdded) {
-            val locale = Locale("id", "ID")
-            val fmt = NumberFormat.getInstance(locale).apply { maximumFractionDigits = 0 }
-            val status = intent.getStringExtra("STATUS") ?: ""
-            val color = intent.getStringExtra("COLOR") ?: "#1B5E20"
-            val bersih = intent.getDoubleExtra("BERSIH", 0.0)
-            val energi = intent.getDoubleExtra("ENERGI", 0.0)
-            val perKm = intent.getDoubleExtra("PER_KM", 0.0)
-            val perJam = intent.getDoubleExtra("PER_JAM", 0.0)
-            val jarak = intent.getDoubleExtra("JARAK", 0.0)
-            val menit = intent.getIntExtra("MENIT", 0)
-
-            badgeLayout.setBackgroundColor(color.toColorInt())
-            tvTitle.text = "$status • Bersih Rp${fmt.format(bersih)}"
-            tvMetrics.text = "Rp${fmt.format(perKm)}/km  |  Rp${fmt.format(perJam)}/jam"
-            val jarakFormatted = String.format(locale, "%.1f", jarak)
-            tvSub.text = "Jarak $jarakFormatted km (~$menit mnt) • Energi Rp${fmt.format(energi)}"
-
-            badgeLayout.visibility = View.VISIBLE
-            handler.removeCallbacks(hideTask)
-            handler.postDelayed(hideTask, BADGE_AUTO_HIDE_MS)
+        if (intent?.action == "SHOW_ARGO_BADGE") {
+            badgeOverlay?.showFormatted(
+                status = intent.getStringExtra("STATUS") ?: "",
+                colorHex = intent.getStringExtra("COLOR") ?: "#1B5E20",
+                bersih = intent.getDoubleExtra("BERSIH", 0.0),
+                energi = intent.getDoubleExtra("ENERGI", 0.0),
+                perKm = intent.getDoubleExtra("PER_KM", 0.0),
+                perJam = intent.getDoubleExtra("PER_JAM", 0.0),
+                jarak = intent.getDoubleExtra("JARAK", 0.0),
+                menit = intent.getIntExtra("MENIT", 0)
+            )
         }
         return START_STICKY
     }
 
     override fun onDestroy() {
         super.onDestroy()
-        handler.removeCallbacks(hideTask)
-        if (isOverlayAdded) {
-            wm.removeView(badgeLayout)
-            isOverlayAdded = false
-        }
+        badgeOverlay?.destroy()
+        badgeOverlay = null
     }
 
     override fun onBind(intent: Intent?): IBinder? = null
-
-    companion object {
-        private const val BADGE_PAD_H = 36
-        private const val BADGE_PAD_V = 24
-        private const val TITLE_TEXT_SIZE_SP = 15f
-        private const val METRICS_TEXT_SIZE_SP = 13f
-        private const val SUB_TEXT_SIZE_SP = 11f
-        private const val OVERLAY_OFFSET_Y = 100
-        private const val BADGE_AUTO_HIDE_MS = 10_000L
-    }
 }
