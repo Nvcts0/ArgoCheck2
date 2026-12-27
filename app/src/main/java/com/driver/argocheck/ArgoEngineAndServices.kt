@@ -84,7 +84,7 @@ object ArgoEngine {
         val minMarginKm: Double = ArgoDefaults.MIN_MARGIN_PER_KM.toDouble()
     )
 
-    private val fareRegex = Regex("""Rp\.?\s?([\d.,]+)""", RegexOption.IGNORE_CASE)
+    private val fareRegex = Regex("""Rp\.?\s*([\d.,]+)""", RegexOption.IGNORE_CASE)
     private val kmRegex = Regex("""(\d+(?:[.,]\d+)?)\s?km(?!/)""", RegexOption.IGNORE_CASE)
     private val minRegex = Regex("""(\d+)\s?(?:mnt|menit|min)""", RegexOption.IGNORE_CASE)
 
@@ -208,14 +208,21 @@ class OrderAccessibilityService : AccessibilityService() {
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
         val pkg = event?.packageName?.toString()
         val now = System.currentTimeMillis()
-        val root = rootInActiveWindow
-        val isReady = pkg in driverApps && now - lastScan >= SCAN_COOLDOWN_MS && root != null
+        val isReady = pkg in driverApps && now - lastScan >= SCAN_COOLDOWN_MS
         if (!isReady) return
 
         lastScan = now
         val texts = mutableListOf<String>()
-        collectTexts(root, texts)
-        val uiText = texts.joinToString(" | ")
+        val driverRoots = windows
+            ?.filter { it.root?.packageName?.toString() in driverApps }
+            ?.mapNotNull { it.root }
+            .orEmpty()
+        if (driverRoots.isNotEmpty()) {
+            driverRoots.forEach { collectTexts(it, texts) }
+        } else {
+            rootInActiveWindow?.let { collectTexts(it, texts) }
+        }
+        val uiText = texts.joinToString("\n")
 
         val directResult = ArgoEngine.parseAndEvaluate(this, uiText)
         if (directResult != null) {
@@ -227,27 +234,42 @@ class OrderAccessibilityService : AccessibilityService() {
 
     private fun scanViaOcr() {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) return
-        takeScreenshot(
-            Display.DEFAULT_DISPLAY,
-            mainExecutor,
-            object : TakeScreenshotCallback {
-                override fun onSuccess(res: ScreenshotResult) {
-                    val bmp = Bitmap.wrapHardwareBuffer(res.hardwareBuffer, res.colorSpace)
-                        ?.copy(Bitmap.Config.ARGB_8888, false)
-                    res.hardwareBuffer.close()
-                    if (bmp != null) {
-                        scope.launch {
-                            val ocrStr = runOcr(bmp)
-                            bmp.recycle()
-                            ArgoEngine.parseAndEvaluate(this@OrderAccessibilityService, ocrStr)
-                                ?.let { triggerOverlay(it) }
+        mainHandler.post {
+            badgeOverlay?.hide()
+            takeScreenshot(
+                Display.DEFAULT_DISPLAY,
+                mainExecutor,
+                object : TakeScreenshotCallback {
+                    override fun onSuccess(res: ScreenshotResult) {
+                        val bmp = Bitmap.wrapHardwareBuffer(res.hardwareBuffer, res.colorSpace)
+                            ?.copy(Bitmap.Config.ARGB_8888, false)
+                        res.hardwareBuffer.close()
+                        if (bmp != null) {
+                            scope.launch {
+                                val ocrStr = stripOwnBadgeText(runOcr(bmp))
+                                bmp.recycle()
+                                ArgoEngine.parseAndEvaluate(this@OrderAccessibilityService, ocrStr)
+                                    ?.let { triggerOverlay(it) }
+                            }
                         }
                     }
-                }
 
-                override fun onFailure(errorCode: Int) = Unit
+                    override fun onFailure(errorCode: Int) = Unit
+                }
+            )
+        }
+    }
+
+    private fun stripOwnBadgeText(ocrText: String): String {
+        return ocrText.lineSequence()
+            .filterNot { line ->
+                line.contains("BONCOS", ignoreCase = true) ||
+                    line.contains("LAYAK", ignoreCase = true) ||
+                    line.contains("PERTIMBANGKAN", ignoreCase = true) ||
+                    line.contains("Bersih Rp", ignoreCase = true) ||
+                    line.contains("Energi Rp", ignoreCase = true)
             }
-        )
+            .joinToString("\n")
     }
 
     private suspend fun runOcr(bitmap: Bitmap): String = suspendCancellableCoroutine { cont ->

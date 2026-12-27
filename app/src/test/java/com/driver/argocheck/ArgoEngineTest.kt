@@ -48,6 +48,17 @@ class ArgoEngineTest {
     }
 
     @Test
+    fun `evaluate parses Grab Driver multiline Rp format accurately`() {
+        val grabText = "Rp\n22.800\nNet earnings\nGrabCar XL\nJava Paragon\n0.84 km\nTunjungan Plaza 1\n6.15 km"
+        val result = ArgoEngine.evaluate(grabText)
+        assertNotNull(result)
+        assertEquals(EXPECTED_GRAB_KM, result?.totalJarak ?: 0.0, DELTA)
+        val expectedEnergy = EXPECTED_GRAB_KM * (HARGA_ENERGI / EFISIENSI)
+        val expectedNet = EXPECTED_GRAB_FARE - expectedEnergy
+        assertEquals(expectedNet, result?.marginBersih ?: 0.0, DELTA)
+    }
+
+    @Test
     fun `evaluate returns null when fare or distance is missing`() {
         assertNull(ArgoEngine.evaluate("Tidak ada nominal atau jarak"))
         assertNull(ArgoEngine.evaluate("Rp 15.000 tanpa jarak"))
@@ -61,7 +72,9 @@ class ArgoEngineTest {
         private const val EXPECTED_DISTANCE_3_KM = 3.0
         private const val EXPECTED_DISTANCE_4_KM = 4.0
         private const val EXPECTED_DISTANCE_3_5_KM = 3.5
+        private const val EXPECTED_GRAB_KM = 6.99
         private const val EXPECTED_FARE_15K = 15_000.0
+        private const val EXPECTED_GRAB_FARE = 22_800.0
         private const val HARGA_ENERGI = 10_000.0
         private const val EFISIENSI = 14.0
     }
